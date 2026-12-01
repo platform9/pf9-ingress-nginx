@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Build an image of platform9/pf9-ingress-nginx (our fork of chainguard-forks/ingress-nginx) and push it to
 # quay.io/platform9. Run by hand in TeamCity: make -C container push. Works the same on a dev machine.
-# This script comes from the checkout of main. What gets built depends on IMAGE_VERSION:
+# This script comes from the checked out branch (main, or a private branch). What gets built depends on IMAGE_VERSION:
 #   IMAGE_VERSION=v1.15.17  builds the source of the release tag controller-v1.15.17,
 #                           image tag v1.15.17-<BUILD_NUMBER>
-#   IMAGE_VERSION empty     builds main itself, image tag main-<BUILD_NUMBER>
+#   IMAGE_VERSION empty     builds the checked out branch itself, image tag <branch>-<BUILD_NUMBER>,
+#                           for example main-57 or private-aubale-PCD-1-57
 # Inputs (env): BUILD_NUMBER (set by TeamCity), IMAGE_VERSION (optional),
 # DRY_RUN (1 or true = build and check, do not push; empty, 0 or false = push).
 # No docker login here: the agents are already logged in to quay.io, like for the other container jobs.
@@ -30,9 +31,22 @@ log() {
 	echo "$(date -u '+%F %T') $*"
 }
 
-# v1.15.17 or controller-v1.15.17 selects the release tag, empty selects main.
+# The branch that is checked out: TeamCity's logical branch name, else git's.
+current_branch() {
+	local branch="${TEAMCITY_BUILD_BRANCH:-}"
+	if [[ -z "${branch}" || "${branch}" == "<default>" ]]; then
+		branch="$(git -C "${SRC}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+	fi
+	echo "${branch:-unknown}"
+}
+
+# v1.15.17 or controller-v1.15.17 selects the release tag. Empty builds the checked out branch, and the
+# image tag names that branch (private/aubale/x -> private-aubale-x), so a branch never looks like main.
 resolve_version() {
-	local label="main"
+	local label branch
+	branch="$(current_branch)"
+	label="${branch//[^A-Za-z0-9_.-]/-}"
+	label="${label:0:60}"
 	if [[ -n "${IMAGE_VERSION}" ]]; then
 		label="${IMAGE_VERSION#controller-}"
 		if [[ ! "${label}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
