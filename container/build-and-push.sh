@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build this checkout of platform9/pf9-ingress-nginx (our fork of chainguard-forks/ingress-nginx) and push it
-# to quay.io/platform9. Run by hand in TeamCity: make -C pf9 push. Works the same on a dev machine.
+# to quay.io/platform9. Run by hand in TeamCity: make -C container push. Works the same on a dev machine.
 # Image tag: <IMAGE_VERSION>-<TeamCity build number>, for example v1.15.17-57.
 # Inputs (env): IMAGE_VERSION (e.g. v1.15.17), PF9_BUILD_NUMBER, DRY_RUN (any value = build, do not push).
 # The fork's TAG file and chart appVersion are stale, so the version has to be given.
