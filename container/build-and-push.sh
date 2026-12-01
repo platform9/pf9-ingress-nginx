@@ -1,27 +1,68 @@
 #!/usr/bin/env bash
 # Build this checkout of platform9/pf9-ingress-nginx (our fork of chainguard-forks/ingress-nginx) and push it
 # to quay.io/platform9. Run by hand in TeamCity: make -C container push. Works the same on a dev machine.
-# Image tag: <IMAGE_VERSION>-<BUILD_NUMBER>, for example v1.15.17-57.
-# Inputs (env): IMAGE_VERSION (e.g. v1.15.17), BUILD_NUMBER (set by TeamCity),
+# Image tag: <version>-<BUILD_NUMBER>, for example v1.15.17-57.
+# Inputs (env): BUILD_NUMBER (set by TeamCity), IMAGE_VERSION (optional, e.g. v1.15.17),
 # DRY_RUN (1 or true = build and check, do not push; empty, 0 or false = push).
-# The fork's TAG file and chart appVersion are stale, so the version has to be given.
+# The version is the newest controller-vX.Y.Z release tag in the history of the checked out commit.
+# IMAGE_VERSION overrides it. The fork's TAG file and chart appVersion are stale, so they are not used.
 # No docker login here: the agents are already logged in to quay.io, like for the other container jobs.
 set -euo pipefail
 
+FORK_URL="https://github.com/platform9/pf9-ingress-nginx.git"
 IMAGE_REPO="quay.io/platform9/ingress-nginx-controller"
 BUILD_REGISTRY="pf9-build/ingress-nginx"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_DIR="${SRC}/ingress-nginx-logs"
 BASE_IMAGE=""
-IMAGE_VERSION="${IMAGE_VERSION:?IMAGE_VERSION is required, for example v1.15.17}"
+IMAGE_VERSION="${IMAGE_VERSION:-}"
 BUILD_NUMBER="${BUILD_NUMBER:?BUILD_NUMBER is required (TeamCity sets it)}"
 DRY_RUN="${DRY_RUN:-}"
-VERSION="${IMAGE_VERSION}-${BUILD_NUMBER}"
-BUILT_IMAGE="${BUILD_REGISTRY}/controller:${VERSION}"
-FINAL_IMAGE="${IMAGE_REPO}:${VERSION}"
+VERSION=""
+BUILT_IMAGE=""
+FINAL_IMAGE=""
 
 log() {
 	echo "$(date -u '+%F %T') $*"
+}
+
+# Release tags point at Chainguard's commits, so the build runs from main (which has this script)
+# and the version is the newest release tag that is an ancestor of the checked out commit.
+nearest_release_tag() {
+	local sha ref name
+	local -A commit_of=()
+	# An annotated tag prints a second line (name^{}) with the commit, which overwrites the tag object.
+	while read -r sha ref; do
+		name="${ref#refs/tags/}"
+		name="${name%^\{\}}"
+		if [[ "${name}" =~ ^controller-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+			commit_of["${name}"]="${sha}"
+		fi
+	done < <(git ls-remote --tags "${FORK_URL}" 'controller-v*')
+	for name in $(printf '%s\n' "${!commit_of[@]}" | sort -rV); do
+		if git -C "${SRC}" merge-base --is-ancestor "${commit_of[${name}]}" HEAD 2>/dev/null; then
+			echo "${name#controller-}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+resolve_version() {
+	if [[ -z "${IMAGE_VERSION}" ]]; then
+		IMAGE_VERSION="$(nearest_release_tag)" || {
+			log "ERROR: no controller-vX.Y.Z release tag found in the history of this commit. Set IMAGE_VERSION."
+			exit 1
+		}
+		log "version ${IMAGE_VERSION} is the newest release tag in the history of this commit"
+	fi
+	if [[ ! "${IMAGE_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		log "ERROR: IMAGE_VERSION '${IMAGE_VERSION}' must look like v1.15.17"
+		exit 1
+	fi
+	VERSION="${IMAGE_VERSION}-${BUILD_NUMBER}"
+	BUILT_IMAGE="${BUILD_REGISTRY}/controller:${VERSION}"
+	FINAL_IMAGE="${IMAGE_REPO}:${VERSION}"
 }
 
 check_inputs() {
@@ -36,10 +77,7 @@ check_inputs() {
 		log "ERROR: docker buildx is not available on this agent"
 		exit 1
 	}
-	if [[ ! "${IMAGE_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-		log "ERROR: IMAGE_VERSION '${IMAGE_VERSION}' must look like v1.15.17"
-		exit 1
-	fi
+	resolve_version
 	# A typo like DRY_RUN=ture must not silently skip the push.
 	case "${DRY_RUN}" in
 	"" | 0 | false) DRY_RUN="" ;;
