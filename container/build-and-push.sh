@@ -169,10 +169,11 @@ main() {
 	run_logged "${LOG_DIR}/nginx-base.log" \
 		docker buildx build --platform=linux/amd64 --load -t "${BASE_IMAGE}" "${BUILD_SRC}/images/nginx/rootfs"
 
-	log "building controller ${VERSION} (log: controller.log)"
+	# A release tag has its own GOLANG_VERSION, which is old. The Go version of the checked out branch wins.
+	log "building controller ${VERSION} with Go $(<"${SRC}/GOLANG_VERSION") (log: controller.log)"
 	run_logged "${LOG_DIR}/controller.log" \
 		make -C "${BUILD_SRC}" BASE_IMAGE="${BASE_IMAGE}" ARCH=amd64 TAG="${VERSION}" REGISTRY="${BUILD_REGISTRY}" \
-		clean-image build image
+		GO_VERSION="$(<"${SRC}/GOLANG_VERSION")" clean-image build image
 
 	log "checking the image"
 	check_release
